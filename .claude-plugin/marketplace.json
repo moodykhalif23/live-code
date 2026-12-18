@@ -1,0 +1,8 @@
+{
+  "name": "moodykhalif23",
+  "description": "Claude Code mods by moodykhalif23.",
+  "owner": {
+    "name": "moodykhalif23"
+  },
+  "plugins": [{ "name": "live-code", "source": "./" }]
+}
