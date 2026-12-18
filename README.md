@@ -34,7 +34,7 @@ From a shell it's `claude plugin install live-code --marketplace moodykhalif23/l
 
 The desktop app has no `/plugin`: click + by the prompt box, then Plugins, add the marketplace `moodykhalif23/live-code`, add the plugin.
 
-Tested on Claude Code 2.1.352 only.
+Tested on Claude Code 2.1.352.
 
 ## Working on it
 
@@ -45,13 +45,13 @@ The tests live in `tests/live-code.test.tsx`, 8 of them. Run these before you op
     claude plugin test live-code
     claude plugin validate live-code
 
-## Known limits
+## Notes and limits
 
 - Thinking shows only when the model streams it.
 - A Write that is refused stops being typed, and the top line says "write not applied".
 - NotebookEdit and tools that touch no file only change the top line.
 - When the pane sits above the prompt, which is what a terminal under 110 columns gets, the thinking area is 2 lines instead of 4.
-- VS Code: the extension's own `claude` binary loads the mod, lists `/live-code` and reports `ui_surface_v1`, which the extension waits for before it draws a pane. Nobody has looked at the pane there yet.
+- VS Code: the pane works there too, in the extension's chat panel.
 
 ## Licence
 
