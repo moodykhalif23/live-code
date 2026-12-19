@@ -20,7 +20,7 @@ All the code is in `hooks/register.tsx`.
 - One 40 ms timer plays the queue, and nothing else writes the view. It types one or two characters per tick and pauses after spaces and line ends. It speeds up when a file is long or several jobs are waiting, so one job takes about 12 seconds at most.
 - The pane draws from a single `$.state` value, declared in `types/index.d.ts`.
 
-None of the hooks change anything. Chunks and tool results go on to Claude Code exactly as they came in. If the mod throws, the error is caught and the pane misses that one update.
+None of the hooks change what Claude Code sees. Chunks and tool results go on exactly as they came in. If the mod throws, the error is caught and the pane misses that one update. The one thing it does outside the pane is the VS Code editor tab below: a temp file it rewrites, and one `code -r` call when you run `/live-code`.
 
 ## Install
 
@@ -40,7 +40,7 @@ Tested on Claude Code 2.1.352.
 
 Clone the repo, then run `claude --plugin-dir live-code` from the folder above it. The mod reloads whenever a turn edits one of its files.
 
-The tests live in `tests/live-code.test.tsx`, 9 of them. Run these before you open a pull request:
+The tests live in `tests/live-code.test.tsx`, 12 of them. Run these before you open a pull request:
 
     claude plugin test live-code
     claude plugin validate live-code
@@ -51,7 +51,8 @@ The tests live in `tests/live-code.test.tsx`, 9 of them. Run these before you op
 - A Write that is refused stops being typed, and the top line says "write not applied".
 - NotebookEdit and tools that touch no file only change the top line.
 - When the pane sits above the prompt, which is what a terminal under 110 columns gets, the thinking area is 2 lines instead of 4.
-- VS Code: the pane lives in the Claude Code chat view, not in an editor tab (the extension has no call a mod could use to open one). Under 800px wide it squeezes in above the prompt box. At 800px or more it docks beside the chat, and its edge drags out to 70% of the view. So for a big pane, run "Claude Code: Open in New Tab" or pull the side bar wider. VS Code also ignores a mod's scroll calls, so off the terminal the pane draws just the rows its box has room for, the cursor row among them, and cuts long lines at the edge.
+- VS Code: the pane sits in the Claude Code chat view. Under 800px wide it squeezes in above the prompt box; at 800px or more it docks beside the chat, and you can drag its edge out to 70% of the view. VS Code ignores a mod's scroll calls, so there the pane wraps long lines itself and draws just the rows its box holds, the cursor row among them.
+- VS Code editor tab: `/live-code` also writes `Live code.md` under `$TMPDIR/live-code/<session id>/` (or `/tmp`) and runs `code -r` on it once, which opens it as an editor tab. Each frame replaces the file, and VS Code reloads the tab. The file holds 18 rows around the cursor, long lines wrapped at 80 characters, in a fenced block named after the file's extension, so highlighting follows from file to file. Don't type in that tab: VS Code stops reloading a file that has unsaved edits. If `code` is not on the PATH (Cursor, VS Code Insiders) the pane still opens and the command says why the tab didn't.
 
 ## Licence
 

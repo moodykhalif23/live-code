@@ -399,5 +399,107 @@ test('in a VS Code inline pane the cursor row stays inside its 12 rows', async (
   expect(rows.length).toBeLessThanOrEqual(12 - 6)
   expect(rows.every(row => row.length <= 40 - 4 && !row.includes('\t'))).toBe(true)
   expect(rows.at(-1)?.endsWith('x"█')).toBe(true)
+  expect(rows.at(-2)).toBe('x'.repeat(36))
+  expect(rows.some(row => row.startsWith('…'))).toBe(false)
   await ui.unmount()
+})
+
+const tab = (on: On, entry: string | undefined, exitCode = 0) => {
+  const runs: (readonly string[])[] = []
+  const pages = new Map<string, string>()
+
+  on('session.id', () => ({ value: 'session-1' }))
+  on('env.get', (_, e) => ({
+    value: e.name === 'CLAUDE_CODE_ENTRYPOINT' ? entry : undefined,
+  }))
+  on('process.run', (_, e) => {
+    runs.push(e.argv)
+
+    return {
+      value: {
+        exitCode,
+        stdout: '',
+        stderr: exitCode ? 'code: not found' : '',
+        isStdoutTruncated: false,
+        isStderrTruncated: false,
+      },
+    }
+  })
+  on('fs.write', (_, e) => {
+    pages.set(e.path, e.text)
+
+    return { value: undefined }
+  })
+  on('fs.rename', (_, e) => {
+    pages.set(e.to, pages.get(e.from) ?? '')
+    pages.delete(e.from)
+
+    return { value: undefined }
+  })
+
+  return { runs, pages }
+}
+
+test('in VS Code the command opens an editor tab once and plays each frame into it', async ($, on) => {
+  const { clock, close, views } = world(on)
+  const { runs, pages } = tab(on, 'claude-vscode')
+
+  on('tool.call', () => ({ result: { type: 'create', content: PAGE } }))
+  on('turn.step', async function* () {
+    yield STOP
+
+    return DONE
+  })
+
+  const opened = await openPane($)
+  const path = String(runs[0]?.[2])
+
+  expect(opened).toMatchObject({
+    text: 'Live code pane opened. It also plays in the editor tab "Live code.md".',
+  })
+  expect(runs).toEqual([['code', '-r', path]])
+  expect(path.endsWith('/Live code.md')).toBe(true)
+
+  await $.tool.call({ tool: 'Write', file_path: '/app/src/page.tsx', content: PAGE })
+  await clock.advance(4000)
+
+  expect(pages.get(path)).toBe(
+    `# ${views.at(-1)?.doing}\n\n/app/src/page.tsx, from line 1\n\n\`\`\`tsx\n${PAGE}█\n\`\`\``,
+  )
+  expect(runs.length).toBe(1)
+
+  const last = pages.get(path)
+  close()
+
+  for await (const _ of $.turn.step(STEP)) {
+    continue
+  }
+
+  await $.tool.call({ tool: 'Bash', command: 'npm test' })
+  await clock.advance(2000)
+
+  expect(pages.get(path)).toBe(last)
+})
+
+test('outside VS Code the command opens no editor tab and writes nothing', async ($, on) => {
+  const { clock } = world(on)
+  const { runs, pages } = tab(on, undefined)
+
+  on('tool.call', () => ({ result: { type: 'create', content: PAGE } }))
+
+  expect(await openPane($)).toMatchObject({ text: 'Live code pane opened.' })
+  await $.tool.call({ tool: 'Write', file_path: '/app/src/page.tsx', content: PAGE })
+  await clock.advance(4000)
+
+  expect(runs).toEqual([])
+  expect(pages.size).toBe(0)
+})
+
+test('when code is missing the pane still opens and says why the tab did not', async ($, on) => {
+  world(on)
+  tab(on, 'claude-vscode', 127)
+
+  expect(await openPane($)).toMatchObject({
+    text: 'Live code pane opened. The editor tab did not open: Error: code exited 127: code: not found',
+  })
 })

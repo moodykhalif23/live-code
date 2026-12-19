@@ -37,6 +37,8 @@ type Outcome = {
 }
 
 const PANE = 'live-code'
+const TAB_ROWS = 18
+const TAB_COLUMNS = 80
 const TICK = 40
 const CONTEXT = 50
 const CURSOR = '█'
@@ -69,6 +71,9 @@ let isBusy = false
 let calls = 0
 let isWatching = false
 let played: string[] = []
+let mirror: string | undefined
+let unwritten: LiveCode | undefined
+let isWriting = false
 
 const clean = (text: string) => text.replace(CONTROLS, '')
 const quietly = (work: () => void) => {
@@ -260,7 +265,11 @@ const step = async ($: EngineInterface) => {
 
   try {
     const typing = queue[0]
-    await update($, view, old => frame(old, typing))
+    const shown = await update($, view, old => frame(old, typing))
+
+    if (mirror) {
+      void reflect($, shown)
+    }
 
     if (typing && typing.followed !== typing.breaks) {
       typing.followed = typing.breaks
@@ -448,19 +457,103 @@ const listener = ($: EngineInterface, loop: string) => {
   }
 }
 
-const fit = (line: string, width: number) => {
-  const flat = line.replace(/\t/g, '    ')
-  const chars = [...flat]
+const around = (count: number, at: number, rows: number) =>
+  Math.max(0, Math.min(at - Math.floor(rows * 0.6), count - rows))
 
-  if (chars.length <= width) {
-    return flat
+const folded = (code: string, cursor: number, width: number) => {
+  const rows: string[] = []
+  const lineOf: number[] = []
+  let at = 0
+
+  code.split('\n').forEach((line, index) => {
+    const chars = [...line.replace(/\t/g, '    ')]
+
+    if (index === cursor) {
+      at = rows.length + Math.max(0, Math.floor(chars.indexOf(CURSOR) / width))
+    }
+
+    do {
+      rows.push(chars.splice(0, width).join(''))
+      lineOf.push(index)
+    } while (chars.length > 0)
+  })
+
+  return { rows, lineOf, at }
+}
+
+const page = (shown: LiveCode) => {
+  const { rows, lineOf, at } = folded(shown.code, shown.cursor ?? 0, TAB_COLUMNS)
+  const first = around(rows.length, at, TAB_ROWS)
+  const code = rows.slice(first, first + TAB_ROWS).join('\n')
+  const fence = '`'.repeat(
+    Math.max(3, ...(code.match(/`+/g) ?? []).map(run => run.length + 1)),
+  )
+  const language =
+    shown.path === '' ? 'bash' : (/\.(\w+)$/.exec(shown.path)?.[1] ?? '')
+
+  return [
+    `# ${shown.doing}${shown.loop === 'main' ? '' : ' (subagent)'}`,
+    shown.startLine === undefined
+      ? shown.path
+      : `${shown.path}, from line ${shown.startLine + (lineOf[first] ?? 0)}`,
+    shown.code === ''
+      ? 'Waiting for Claude to open a file.'
+      : `${fence}${language}\n${code}\n${fence}`,
+    shown.said &&
+      shown.said
+        .slice(-600)
+        .split('\n')
+        .map(line => `> ${line}`)
+        .join('\n'),
+  ]
+    .filter(Boolean)
+    .join('\n\n')
+}
+
+const reflect = async ($: EngineInterface, shown: LiveCode) => {
+  unwritten = shown
+
+  if (isWriting) {
+    return
   }
 
-  const at = chars.indexOf(CURSOR)
+  isWriting = true
 
-  return at < width - 1
-    ? `${chars.slice(0, width - 1).join('')}…`
-    : `…${chars.slice(at - width + 2, at + 1).join('')}`
+  try {
+    while (unwritten && mirror) {
+      const text = page(unwritten)
+      unwritten = undefined
+      await $.fs.write(`${mirror}.part`, text)
+      await $.fs.rename(`${mirror}.part`, mirror)
+    }
+  } catch (error) {
+    mirror = undefined
+    $.ui.toast(`live-code: the editor tab stopped updating: ${String(error)}`)
+  } finally {
+    isWriting = false
+  }
+}
+
+const openTab = async ($: EngineInterface) => {
+  const entry = await $.env.get('CLAUDE_CODE_ENTRYPOINT').catch(() => undefined)
+
+  if (entry !== 'claude-vscode') {
+    return ''
+  }
+
+  const temp = (await $.env.get('TMPDIR').catch(() => undefined)) ?? '/tmp'
+  const path = `${temp}/live-code/${await $.session.id()}/Live code.md`
+
+  await $.fs.write(path, page(await read($, view)))
+  const ran = await $.process.run(['code', '-r', path], { timeoutMs: 10000 })
+
+  if (ran.exitCode !== 0) {
+    throw new Error(`code exited ${ran.exitCode}: ${ran.stderr.trim()}`)
+  }
+
+  mirror = path
+
+  return ' It also plays in the editor tab "Live code.md".'
 }
 
 const open = ($: EngineInterface) =>
@@ -470,7 +563,8 @@ export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     await $.command.register({
       name: 'live-code',
-      description: 'Watch Claude type its code in a pane beside the chat',
+      description:
+        'Watch Claude type its code in a pane beside the chat, and in VS Code an editor tab',
     })
 
     return next(e)
@@ -480,11 +574,17 @@ export const register: Register = on => {
     const opened = await open($)
     isWatching = opened.isPlaced
 
-    return {
-      text: opened.isPlaced
-        ? 'Live code pane opened.'
-        : `The live code pane has nowhere to open here: ${opened.reason}`,
+    if (!opened.isPlaced) {
+      return {
+        text: `The live code pane has nowhere to open here: ${opened.reason}`,
+      }
     }
+
+    const tab = await openTab($).catch(
+      error => ` The editor tab did not open: ${String(error)}`,
+    )
+
+    return { text: `Live code pane opened.${tab}` }
   })
 
   on('turn.step', async function* ($, e, next) {
@@ -544,18 +644,17 @@ export const register: Register = on => {
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
     const { Box, Code, Text } = $.ui.resolve(e)
     const shown = await read($, view)
-    const lines = shown.code.split('\n')
     const said = e.props.placement === 'inline' ? 2 : 4
-    const isTerminal = e.surface === 'terminal'
-    const rows = isTerminal
-      ? lines.length
-      : Math.max(3, (e.props.scroll?.bodyRows || 24) - 4 - said)
     const width = Math.max(20, (e.props.bodyColumns || 60) - 4)
-    const at = shown.cursor ?? 0
-    const first = Math.max(
-      0,
-      Math.min(at - Math.floor(rows * 0.6), lines.length - rows),
-    )
+    const { rows: lines, lineOf, at } =
+      e.surface === 'vscode'
+        ? folded(shown.code, shown.cursor ?? 0, width)
+        : { rows: shown.code.split('\n'), lineOf: [], at: shown.cursor ?? 0 }
+    const rows =
+      e.surface === 'terminal'
+        ? lines.length
+        : Math.max(3, (e.props.scroll?.bodyRows || 24) - 4 - said)
+    const first = around(lines.length, at, rows)
     const room = (e.props.bodyColumns ?? 60) * 3
 
     return (
@@ -577,16 +676,13 @@ export const register: Register = on => {
           <Box overflowY="scroll" flexDirection="column">
             <Box flexDirection="column">
               <Code
-                source={lines
-                  .slice(first, first + rows)
-                  .map(line => (isTerminal ? line : fit(line, width)))
-                  .join('\n')}
+                source={lines.slice(first, first + rows).join('\n')}
                 wrap="truncate-end"
                 {...(shown.path === ''
                   ? { language: 'bash' }
                   : { path: shown.path })}
                 {...(shown.startLine !== undefined && {
-                  startLine: shown.startLine + first,
+                  startLine: shown.startLine + (lineOf[first] ?? first),
                 })}
               />
               <Box key="cursor" position="absolute" top={at - first} right={0}>
