@@ -448,6 +448,21 @@ const listener = ($: EngineInterface, loop: string) => {
   }
 }
 
+const fit = (line: string, width: number) => {
+  const flat = line.replace(/\t/g, '    ')
+  const chars = [...flat]
+
+  if (chars.length <= width) {
+    return flat
+  }
+
+  const at = chars.indexOf(CURSOR)
+
+  return at < width - 1
+    ? `${chars.slice(0, width - 1).join('')}…`
+    : `…${chars.slice(at - width + 2, at + 1).join('')}`
+}
+
 const open = ($: EngineInterface) =>
   $.ui.open({ id: PANE, title: 'Live code', columns: 72, rows: 24 })
 
@@ -530,10 +545,12 @@ export const register: Register = on => {
     const { Box, Code, Text } = $.ui.resolve(e)
     const shown = await read($, view)
     const lines = shown.code.split('\n')
-    const rows =
-      e.surface === 'terminal'
-        ? lines.length
-        : Math.max(16, (e.props.scroll?.bodyRows ?? 0) - 6)
+    const said = e.props.placement === 'inline' ? 2 : 4
+    const isTerminal = e.surface === 'terminal'
+    const rows = isTerminal
+      ? lines.length
+      : Math.max(3, (e.props.scroll?.bodyRows || 24) - 4 - said)
+    const width = Math.max(20, (e.props.bodyColumns || 60) - 4)
     const at = shown.cursor ?? 0
     const first = Math.max(
       0,
@@ -560,7 +577,10 @@ export const register: Register = on => {
           <Box overflowY="scroll" flexDirection="column">
             <Box flexDirection="column">
               <Code
-                source={lines.slice(first, first + rows).join('\n')}
+                source={lines
+                  .slice(first, first + rows)
+                  .map(line => (isTerminal ? line : fit(line, width)))
+                  .join('\n')}
                 wrap="truncate-end"
                 {...(shown.path === ''
                   ? { language: 'bash' }
@@ -578,7 +598,7 @@ export const register: Register = on => {
         <Text
           italic={shown.isThought}
           dimColor={shown.isThought}
-          maxLines={e.props.placement === 'inline' ? 2 : 4}
+          maxLines={said}
         >
           {shown.said.length > room
             ? `…${shown.said.slice(-room)}`

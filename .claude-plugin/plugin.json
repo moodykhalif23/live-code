@@ -1,6 +1,6 @@
 {
   "name": "live-code",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "A pane beside the chat that follows Claude from file to file, showing code as it is typed and its thinking underneath.",
   "author": { "name": "moodykhalif23" },
   "license": "MIT",

@@ -40,7 +40,7 @@ Tested on Claude Code 2.1.352.
 
 Clone the repo, then run `claude --plugin-dir live-code` from the folder above it. The mod reloads whenever a turn edits one of its files.
 
-The tests live in `tests/live-code.test.tsx`, 8 of them. Run these before you open a pull request:
+The tests live in `tests/live-code.test.tsx`, 9 of them. Run these before you open a pull request:
 
     claude plugin test live-code
     claude plugin validate live-code
@@ -51,7 +51,7 @@ The tests live in `tests/live-code.test.tsx`, 8 of them. Run these before you op
 - A Write that is refused stops being typed, and the top line says "write not applied".
 - NotebookEdit and tools that touch no file only change the top line.
 - When the pane sits above the prompt, which is what a terminal under 110 columns gets, the thinking area is 2 lines instead of 4.
-- VS Code: the pane works there too, in the extension's chat panel.
+- VS Code: the pane lives in the Claude Code chat view, not in an editor tab (the extension has no call a mod could use to open one). Under 800px wide it squeezes in above the prompt box. At 800px or more it docks beside the chat, and its edge drags out to 70% of the view. So for a big pane, run "Claude Code: Open in New Tab" or pull the side bar wider. VS Code also ignores a mod's scroll calls, so off the terminal the pane draws just the rows its box has room for, the cursor row among them, and cuts long lines at the edge.
 
 ## Licence
 

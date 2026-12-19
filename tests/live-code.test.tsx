@@ -349,7 +349,7 @@ test('the code scrolls in its own box, with the cursor row marked to follow', as
 
   for (const surface of SURFACES) {
     const ui = await $.ui.mount({ ...PANE, surface })
-    const held = surface === 'terminal' ? 40 : 16
+    const held = surface === 'terminal' ? 40 : 12
     const boxes = await ui.findAll({ type: 'Box' })
 
     expect((await ui.find({ type: 'Code' }))?.text.split('\n').length).toBe(held)
@@ -372,4 +372,32 @@ test('the code scrolls in its own box, with the cursor row marked to follow', as
 
   expect(texts.some(text => text.props.maxLines === 2)).toBe(true)
   await inline.unmount()
+})
+
+test('in a VS Code inline pane the cursor row stays inside its 12 rows', async ($, on) => {
+  const { clock } = world(on)
+  const long = `const tail = "${'x'.repeat(100)}"`
+  const content = [
+    ...Array.from({ length: 38 }, (_, at) => `const v${at} = "${'y'.repeat(at * 3)}"`),
+    `${'\t'.repeat(6)}const deep = 1`,
+    long,
+  ].join('\n')
+
+  on('tool.call', () => ({ result: { type: 'create', content } }))
+
+  await openPane($)
+  await $.tool.call({ tool: 'Write', file_path: '/app/rows.ts', content })
+  await clock.advance(20000)
+
+  const ui = await $.ui.mount({
+    ...PANE,
+    props: { ...PANE.props, placement: 'inline', bodyColumns: 40, scroll: { offset: 0, bodyRows: 12 } },
+    surface: 'vscode',
+  })
+  const rows = (await ui.find({ type: 'Code' }))?.text.split('\n') ?? []
+
+  expect(rows.length).toBeLessThanOrEqual(12 - 6)
+  expect(rows.every(row => row.length <= 40 - 4 && !row.includes('\t'))).toBe(true)
+  expect(rows.at(-1)?.endsWith('x"█')).toBe(true)
+  await ui.unmount()
 })
